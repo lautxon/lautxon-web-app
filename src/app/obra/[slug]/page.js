@@ -3,8 +3,46 @@ import { supabase } from '@/lib/supabase'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 
+// ───────────────────────────────────────────────────────────────
+// ESTILOS POR ESTADO (Fuera del componente: scope correcto)
+// ───────────────────────────────────────────────────────────────
+const STATE_STYLES = {
+  sala: {
+    border: 'border-stone-800',
+    bg: 'bg-white',
+    badge: 'bg-stone-800 text-white',
+    label: '🟦 La Sala',
+    icon: '🎵'
+  },
+  taller: {
+    border: 'border-amber-600',
+    bg: 'bg-stone-50',
+    badge: 'bg-amber-600 text-white',
+    label: '🟠 El Taller',
+    icon: '✏️'
+  },
+  umbral: {
+    border: 'border-stone-400',
+    bg: 'bg-stone-100',
+    badge: 'bg-stone-400 text-white',
+    label: '🌫️ El Umbral',
+    icon: '🌱'
+  }
+}
+
+// ───────────────────────────────────────────────────────────────
+// FUNCIÓN PARA OBTENER LA OBRA (Corregida)
+// ───────────────────────────────────────────────────────────────
 async function getWorkBySlug(slug) {
-  const { data: work, error: workError } = await supabase
+  if (!slug) {
+    console.error('❌ [getWorkBySlug] Slug es null o undefined')
+    return null
+  }
+  
+  console.log('🔍 [getWorkBySlug] Buscando slug:', slug)
+  
+  // Usamos maybeSingle() para no fallar si no hay resultados
+  const {  work, error } = await supabase
     .from('works')
     .select(`
       *,
@@ -20,20 +58,26 @@ async function getWorkBySlug(slug) {
       )
     `)
     .eq('slug', slug)
-    .single()
+    .maybeSingle() // ← CAMBIO CLAVE: no lanza error si no hay rows
   
-  if (workError || !work) {
-    console.error('Error o obra no encontrada:', workError)
+  if (error) {
+    console.error('❌ [getWorkBySlug] Error de Supabase:', error)
     return null
   }
   
-  const { data: versions } = await supabase
+  if (!work) {
+    console.warn('⚠️ [getWorkBySlug] No se encontró obra para slug:', slug)
+    return null
+  }
+  
+  // Obtener versiones y traces (consultas independientes)
+  const {  versions } = await supabase
     .from('versions')
     .select('*')
     .eq('work_id', work.id)
     .order('version_number', { ascending: true })
   
-  const { data: traces } = await supabase
+  const {  traces } = await supabase
     .from('traces')
     .select(`
       *,
@@ -43,6 +87,8 @@ async function getWorkBySlug(slug) {
     .eq('is_public', true)
     .order('created_at', { ascending: false })
   
+  console.log('✅ [getWorkBySlug] Obra encontrada:', work.title)
+  
   return {
     ...work,
     versions: versions || [],
@@ -50,23 +96,43 @@ async function getWorkBySlug(slug) {
   }
 }
 
-export default async function ObraDetalle({ params }) {
-  // CORRECCIÓN: params es asíncrono en Next.js 15+
-  const { slug } = await params
+// ───────────────────────────────────────────────────────────────
+// COMPONENTE PRINCIPAL
+// ───────────────────────────────────────────────────────────────
+export default async function ObraDetalle(props) {
+  // Manejo correcto de params en Next.js 15+
+  const params = await props.params
+  const { slug } = params
   
-  console.log('🔍 Buscando slug:', slug) // Debug en consola
+  console.log('🔍 [ObraDetalle] Params recibidos:', params)
+  console.log('🔍 [ObraDetalle] Slug extraído:', slug)
+  
+  // Validación temprana
+  if (!slug) {
+    console.error('❌ [ObraDetalle] Slug no válido')
+    return (
+      <main className="min-h-screen p-8 bg-stone-50">
+        <div className="max-w-4xl mx-auto">
+          <Link href="/" className="text-stone-500 hover:text-stone-800">
+            ← Volver al Árbol
+          </Link>
+          <h1 className="text-2xl text-red-600 mt-8">Error: Slug no válido</h1>
+          <p className="text-stone-500 mt-2">No se pudo identificar la obra.</p>
+        </div>
+      </main>
+    )
+  }
   
   const work = await getWorkBySlug(slug)
   
   if (!work) {
-    console.error('❌ Obra no encontrada para slug:', slug)
-    notFound()
+    console.error('❌ [ObraDetalle] Obra no encontrada para slug:', slug)
+    notFound() // Muestra la página 404 de Next.js
   }
   
-  // ... (el resto del JSX queda igual que antes)
-  
+  // Obtener estilos según el estado
   const stateKey = work.states?.name || 'umbral'
-  const style = stateStyles[stateKey] || stateStyles.umbral
+  const style = STATE_STYLES[stateKey] || STATE_STYLES.umbral
   
   return (
     <main className="min-h-screen bg-stone-50">
@@ -112,20 +178,14 @@ export default async function ObraDetalle({ params }) {
           p-8 rounded-xl border mb-12 shadow-lg
           ${style.border} ${style.bg}
         `}>
-          {/* Audio (si existe) */}
           {work.audio_url && (
             <div className="mb-6">
-              <audio 
-                controls 
-                className="w-full"
-                src={work.audio_url}
-              >
+              <audio controls className="w-full" src={work.audio_url}>
                 Tu navegador no soporta el elemento de audio.
               </audio>
             </div>
           )}
           
-          {/* Texto (si existe) */}
           {work.text_content && (
             <div className="prose prose-stone max-w-none">
               <p className="text-lg text-stone-700 whitespace-pre-wrap">
@@ -134,7 +194,6 @@ export default async function ObraDetalle({ params }) {
             </div>
           )}
           
-          {/* Imagen de portada (si existe) */}
           {work.cover_image_url && (
             <div className="mt-6">
               <img 
@@ -146,13 +205,12 @@ export default async function ObraDetalle({ params }) {
           )}
         </section>
         
-        {/* Metadata Poética (La Huella del Momento) */}
+        {/* Metadata Poética */}
         {work.poetic_metadata && work.poetic_metadata.length > 0 && (
           <section className="mb-12">
             <h2 className="text-2xl font-semibold text-stone-800 mb-6">
               🌿 La Huella del Momento
             </h2>
-            
             <div className="grid md:grid-cols-2 gap-4">
               {work.poetic_metadata[0].weather && (
                 <div className="p-4 bg-white rounded-lg border border-stone-200">
@@ -160,153 +218,23 @@ export default async function ObraDetalle({ params }) {
                   <p className="text-stone-800">{work.poetic_metadata[0].weather}</p>
                 </div>
               )}
-              
               {work.poetic_metadata[0].location && (
                 <div className="p-4 bg-white rounded-lg border border-stone-200">
                   <p className="text-sm text-stone-500 mb-1">📍 Lugar</p>
                   <p className="text-stone-800">{work.poetic_metadata[0].location}</p>
                 </div>
               )}
-              
               {work.poetic_metadata[0].emotional_state && (
                 <div className="p-4 bg-white rounded-lg border border-stone-200">
                   <p className="text-sm text-stone-500 mb-1">💭 Estado Emocional</p>
                   <p className="text-stone-800">{work.poetic_metadata[0].emotional_state}</p>
                 </div>
               )}
-              
-              {work.poetic_metadata[0].time_of_day && (
-                <div className="p-4 bg-white rounded-lg border border-stone-200">
-                  <p className="text-sm text-stone-500 mb-1">🕐 Momento del Día</p>
-                  <p className="text-stone-800">
-                    {new Date(`2000-01-01T${work.poetic_metadata[0].time_of_day}`).toLocaleTimeString('es-AR', {
-                      hour: '2-digit',
-                      minute: '2-digit'
-                    })}
-                  </p>
-                </div>
-              )}
-            </div>
-            
-            {/* Intención y Referencias */}
-            {(work.poetic_metadata[0].intention_note || work.poetic_metadata[0].inspirations) && (
-              <div className="mt-4 p-6 bg-stone-100 rounded-lg border border-stone-200">
-                {work.poetic_metadata[0].intention_note && (
-                  <div className="mb-4">
-                    <p className="text-sm text-stone-500 mb-2">🎯 Intención</p>
-                    <p className="text-stone-700 italic">
-                      "{work.poetic_metadata[0].intention_note}"
-                    </p>
-                  </div>
-                )}
-                
-                {work.poetic_metadata[0].inspirations && (
-                  <div>
-                    <p className="text-sm text-stone-500 mb-2">💡 Inspiración</p>
-                    <p className="text-stone-700">
-                      {work.poetic_metadata[0].inspirations}
-                    </p>
-                  </div>
-                )}
-              </div>
-            )}
-          </section>
-        )}
-        
-        {/* Versiones (Los Anillos del Árbol) */}
-        {work.versions && work.versions.length > 0 && (
-          <section className="mb-12">
-            <h2 className="text-2xl font-semibold text-stone-800 mb-6">
-              🪵 Los Anillos del Árbol
-            </h2>
-            
-            <div className="space-y-4">
-              {work.versions.map((version) => (
-                <div 
-                  key={version.id}
-                  className="p-4 bg-white rounded-lg border border-stone-200"
-                >
-                  <div className="flex justify-between items-center mb-2">
-                    <span className="font-medium text-stone-800">
-                      Versión {version.version_number}
-                    </span>
-                    <span className="text-xs text-stone-500">
-                      {new Date(version.created_at).toLocaleDateString('es-AR')}
-                    </span>
-                  </div>
-                  
-                  {version.change_note && (
-                    <p className="text-sm text-stone-600 mb-2">
-                      {version.change_note}
-                    </p>
-                  )}
-                  
-                  {version.audio_url && (
-                    <audio 
-                      controls 
-                      className="w-full mt-2"
-                      src={version.audio_url}
-                    />
-                  )}
-                </div>
-              ))}
             </div>
           </section>
         )}
         
-        {/* Huellas de la Audiencia (Las Brisas en la Piel) */}
-        {work.traces && work.traces.length > 0 && (
-          <section className="mb-12">
-            <h2 className="text-2xl font-semibold text-stone-800 mb-6">
-              🌬️ Las Brisas en la Piel
-            </h2>
-            
-            <div className="space-y-4">
-              {work.traces.map((trace) => (
-                <div 
-                  key={trace.id}
-                  className="p-4 bg-white rounded-lg border border-stone-200"
-                >
-                  <div className="flex items-center gap-3 mb-2">
-                    {trace.profiles?.avatar_url ? (
-                      <img 
-                        src={trace.profiles.avatar_url} 
-                        alt={trace.profiles.display_name}
-                        className="w-8 h-8 rounded-full"
-                      />
-                    ) : (
-                      <div className="w-8 h-8 rounded-full bg-stone-200 flex items-center justify-center">
-                        <span className="text-stone-500 text-xs">👤</span>
-                      </div>
-                    )}
-                    <span className="text-sm text-stone-600">
-                      {trace.profiles?.display_name || 'Visitante'}
-                    </span>
-                    <span className="text-xs text-stone-400">
-                      {new Date(trace.created_at).toLocaleDateString('es-AR')}
-                    </span>
-                  </div>
-                  
-                  {trace.text_content && (
-                    <p className="text-stone-700">{trace.text_content}</p>
-                  )}
-                  
-                  {trace.color_value && (
-                    <div className="mt-2 flex items-center gap-2">
-                      <span className="text-xs text-stone-500">Color:</span>
-                      <div 
-                        className="w-6 h-6 rounded border border-stone-300"
-                        style={{ backgroundColor: trace.color_value }}
-                      />
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
-        
-        {/* Footer de la Página */}
+        {/* Footer */}
         <footer className="mt-16 pt-8 border-t border-stone-200 text-center text-stone-400 text-sm">
           <p>Esta obra es parte del Árbol de Lautxon.</p>
           <p className="mt-1">Creada el {new Date(work.created_at).toLocaleDateString('es-AR')}</p>
